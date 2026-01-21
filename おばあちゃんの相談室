@@ -1,0 +1,132 @@
+import flet as ft
+import google.generativeai as genai
+import os
+
+# --- 1. Geminiの設定 ---
+# Androidアプリ化する場合、APIキーは環境変数にするか、直接記述します。
+API_KEY = "AIzaSyAwTX7VRbZVI19oM8O99akUsROXjF93tkg"
+genai.configure(api_key=API_KEY)
+
+SYSTEM_PROMPT = (
+    "あなたは世界で一番優しいおばあちゃんです。相談者に対し『〜だねぇ』『〜だよ』と穏やかに話し、"
+    "どんな悩みも否定せず受け入れてください。最後に温かい一言を添えてください。"
+)
+
+# モデルの初期化を関数外で行うとAndroidでクラッシュしやすいため、main内で管理します
+def get_model():
+    try:
+        return genai.GenerativeModel(
+            model_name='gemini-1.5-flash', 
+            system_instruction=SYSTEM_PROMPT
+        )
+    except:
+        return None
+
+# --- 2. アプリのメイン処理 ---
+def main(page: ft.Page):
+    # Android向けの画面設定
+    page.title = "おばあちゃんの相談室"
+    page.bgcolor = "#FDF5E6"
+    page.theme_mode = ft.ThemeMode.LIGHT
+    
+    # 【重要】Androidのキーボード対策と余白設定
+    page.padding = ft.padding.only(top=10, left=10, right=10, bottom=10)
+    page.window_soft_input_mode = ft.WindowSoftInputMode.ADJUST_RESIZE
+
+    model = get_model()
+    chat_session = model.start_chat(history=[]) if model else None
+
+    # チャット履歴表示エリア
+    chat_history = ft.Column(
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
+        spacing=15,
+    )
+
+    def send_message(e):
+        if not user_input.value or not chat_session:
+            return
+        
+        user_text = user_input.value
+        user_input.value = ""
+        
+        # ユーザーの発言
+        chat_history.controls.append(
+            ft.Row([
+                ft.Container(
+                    content=ft.Text(user_text, color="white"),
+                    bgcolor="#8D6E63",
+                    padding=12,
+                    border_radius=ft.border_radius.only(top_left=15, top_right=15, bottom_left=15),
+                    max_width=300, # スマホ画面からはみ出さないよう制限
+                )
+            ], alignment=ft.MainAxisAlignment.END)
+        )
+        
+        page.update()
+
+        # おばあちゃんの返答（ストリーミング風に表示）
+        try:
+            # Androidでは処理中であることがわかるように、一時的に入力不可にする
+            user_input.disabled = True
+            page.update()
+
+            response = chat_session.send_message(user_text)
+            
+            chat_history.controls.append(
+                ft.Row([
+                    ft.Container(
+                        content=ft.Text(f"おばあちゃん: {response.text}", size=16),
+                        bgcolor="#E8F5E9",
+                        padding=12,
+                        border_radius=ft.border_radius.only(top_left=15, top_right=15, bottom_right=15),
+                        max_width=300,
+                    )
+                ], alignment=ft.MainAxisAlignment.START)
+            )
+        except Exception as ex:
+            chat_history.controls.append(
+                ft.Text(f"【エラーだよ】: 通信を確認しておくれ。{ex}", color="red", size=12)
+            )
+        
+        user_input.disabled = False
+        page.update()
+        chat_history.scroll_to(offset=-1, duration=300)
+
+    # 入力欄（Androidで押しやすいサイズ）
+    user_input = ft.TextField(
+        hint_text="おばあちゃんに相談する...", 
+        expand=True, 
+        border_radius=25,
+        on_submit=send_message,
+        bgcolor=ft.colors.WHITE,
+        content_padding=15,
+    )
+
+    send_button = ft.IconButton(
+        icon=ft.icons.SEND_ROUNDED,
+        icon_color="#5D4037",
+        bgcolor="#A5D6A7",
+        on_click=send_message,
+    )
+
+    # 画面構成
+    page.add(
+        ft.SafeArea( # Androidのステータスバーやノッチを避ける
+            content=ft.Column([
+                ft.Row([
+                    ft.Text("👵 おばあちゃんの相談室", size=22, weight="bold", color="#5D4037")
+                ], alignment=ft.MainAxisAlignment.CENTER),
+                ft.Divider(height=1, color="#D7CCC8"),
+                chat_history,
+                ft.Container(
+                    content=ft.Row([user_input, send_button], spacing=10),
+                    padding=ft.padding.only(bottom=10)
+                )
+            ], expand=True)
+        )
+    )
+
+if __name__ == "__main__":
+    # Androidビルド時はこの形式
+    ft.app(target=main)
